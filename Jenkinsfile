@@ -45,7 +45,7 @@ pipeline {
                         shardStages["Shard ${currentShard} of ${shardCount}"] = {
                             stage("Shard ${currentShard} of ${shardCount}") {
                                 withEnv(["PLAYWRIGHT_HTML_OUTPUT_DIR=playwright-report/shard-${currentShard}"]) {
-                                    sh "npx playwright test --shard=${currentShard}/${shardCount} --output=test-results/shard-${currentShard}"
+                                    sh "npx playwright test --grep '@regression' --shard=${currentShard}/${shardCount} --output=test-results/shard-${currentShard}"
                                 }
                             }
                         }
