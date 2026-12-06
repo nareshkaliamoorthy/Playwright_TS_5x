@@ -1,10 +1,9 @@
 pipeline {
-    agent {
-        label 'windows'
-    }
+   agent any
 
     options {
         skipDefaultCheckout(true)
+        timeout(time: 15, unit: 'MINUTES')
     }
 
     environment {
