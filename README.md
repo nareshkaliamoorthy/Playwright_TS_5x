@@ -30,11 +30,11 @@ npx playwright test --grep="@api-smoke"
 
 ## Jenkins pipeline
 
-The root `Jenkinsfile` runs Playwright tests in configurable parallel shards. Configure a Jenkins Pipeline job to use this repository's `Jenkinsfile` and ensure the agent can run Docker with Linux containers.
+The root `Jenkinsfile` runs Playwright tests in configurable parallel shards on a Windows Jenkins agent. Label the Jenkins node `windows`, configure a Pipeline job to use this repository's `Jenkinsfile`, and ensure Node.js/npm are available on the agent.
 
 Install or configure these Jenkins plugins:
 
-- Pipeline and Docker Pipeline
+- Pipeline
 - Credentials Binding
 - JUnit
 - Allure Jenkins, with an Allure Commandline tool configured
@@ -47,7 +47,7 @@ Use **Build with Parameters** to select:
 - `TEST_SUITE`: `UI` (`@regression`), `API`, `ALL`, or `CUSTOM`
 - `CUSTOM_GREP`: Playwright grep pattern used for `CUSTOM` (defaults to `@regression`)
 - `BROWSER`: `chromium`, `firefox`, or `webkit`
-- `RUN_MODE`: `headless` or `headed` (headed mode runs with Xvfb)
+- `RUN_MODE`: `headless` or `headed`
 - `SHARD_COUNT`: positive integer number of parallel shards (defaults to `2`)
 
 The pipeline publishes JUnit and Allure reports, archives the HTML/test results, and emails the build requester and developers when Jenkins has recipient addresses for them.

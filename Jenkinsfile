@@ -1,8 +1,6 @@
 pipeline {
     agent {
-        any {
-            image 'mcr.microsoft.com/playwright:v1.63.0-noble'
-        }
+        label 'windows'
     }
 
     options {
@@ -32,7 +30,7 @@ pipeline {
         choice(
             name: 'RUN_MODE',
             choices: ['headless', 'headed'],
-            description: 'Run browser headless or headed (headed uses Xvfb)'
+            description: 'Run browser headless or headed'
         )
         string(
             name: 'SHARD_COUNT',
@@ -50,17 +48,18 @@ pipeline {
 
         stage('Install Dependencies') {
             steps {
-                sh 'npm ci'
+                bat 'npm ci'
             }
         }
 
-        stage('Install Playwright Browsers & Dependencies') {
+        stage('Install Playwright Browsers') {
             steps {
                 withCredentials([file(credentialsId: '.env file', variable: 'PLAYWRIGHT_ENV_FILE')]) {
                     withEnv(["BROWSER=${params.BROWSER}"]) {
-                        sh '''
-                            cp "$PLAYWRIGHT_ENV_FILE" .env
-                            npx playwright install --with-deps "$BROWSER"
+                        bat '''
+                            copy /Y "%PLAYWRIGHT_ENV_FILE%" .env
+                            if errorlevel 1 exit /b %errorlevel%
+                            npx playwright install %BROWSER%
                         '''
                     }
                 }
@@ -69,11 +68,9 @@ pipeline {
 
         stage('Prepare Shard Reports') {
             steps {
-                sh '''
-                    if [ -d blob-reports ]; then
-                        find blob-reports -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-                    fi
-                    mkdir -p blob-reports
+                bat '''
+                    if exist blob-reports rmdir /S /Q blob-reports
+                    mkdir blob-reports
                 '''
             }
         }
@@ -124,22 +121,15 @@ pipeline {
                                     "CURRENT_SHARD=${currentShard}",
                                     "SHARD_COUNT=${shardCount}"
                                 ]) {
-                                    sh '''
-                                        mkdir -p "test-results/shard-$CURRENT_SHARD"
-                                        if [ "$PLAYWRIGHT_MODE" = "headed" ]; then
-                                            xvfb-run -a npx playwright test \
-                                                --grep "$TEST_GREP" \
-                                                --project="$PLAYWRIGHT_BROWSER" \
-                                                --shard="$CURRENT_SHARD/$SHARD_COUNT" \
-                                                --output="test-results/shard-$CURRENT_SHARD" \
-                                                --headed
-                                        else
-                                            npx playwright test \
-                                                --grep "$TEST_GREP" \
-                                                --project="$PLAYWRIGHT_BROWSER" \
-                                                --shard="$CURRENT_SHARD/$SHARD_COUNT" \
-                                                --output="test-results/shard-$CURRENT_SHARD"
-                                        fi
+                                    bat '''
+                                        if not exist "test-results\\shard-%CURRENT_SHARD%" mkdir "test-results\\shard-%CURRENT_SHARD%"
+                                        if not exist "allure-results\\shard-%CURRENT_SHARD%" mkdir "allure-results\\shard-%CURRENT_SHARD%"
+                                        if not exist "blob-reports\\shard-%CURRENT_SHARD%" mkdir "blob-reports\\shard-%CURRENT_SHARD%"
+                                        if /I "%PLAYWRIGHT_MODE%"=="headed" (
+                                            npx playwright test --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" --shard="%CURRENT_SHARD%/%SHARD_COUNT%" --output="test-results\\shard-%CURRENT_SHARD%" --headed
+                                        ) else (
+                                            npx playwright test --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" --shard="%CURRENT_SHARD%/%SHARD_COUNT%" --output="test-results\\shard-%CURRENT_SHARD%"
+                                        )
                                     '''
                                 }
                             }
@@ -156,23 +146,17 @@ pipeline {
         stage('Merge Shard Reports') {
             steps {
                 script {
-                    def hasBlobReports = sh(
-                        script: "find blob-reports -type f -name '*.zip' -print -quit 2>/dev/null | grep -q .",
-                        returnStatus: true
-                    ) == 0
-
-                    if (hasBlobReports) {
-                        sh '''
-                            mkdir -p blob-reports/merged-input
-                            find blob-reports -mindepth 2 -maxdepth 2 -type f -name '*.zip' \
-                                ! -path 'blob-reports/merged-input/*' \
-                                -exec cp {} blob-reports/merged-input/ \\;
+                    int shardCount = params.SHARD_COUNT.trim().toInteger()
+                    withEnv(["SHARD_COUNT=${shardCount}"]) {
+                        bat '''
+                            if not exist "blob-reports\\merged-input" mkdir "blob-reports\\merged-input"
+                            for /L %%S in (1,1,%SHARD_COUNT%) do @if exist "blob-reports\\shard-%%S\\*.zip" copy /Y "blob-reports\\shard-%%S\\*.zip" "blob-reports\\merged-input\\" >nul
+                            if exist "blob-reports\\merged-input\\*.zip" (
+                                npx playwright merge-reports --reporter html --config=playwright.config.ts blob-reports/merged-input
+                            ) else (
+                                echo No Playwright blob reports were generated; skipping report merge.
+                            )
                         '''
-                        withEnv(['PLAYWRIGHT_HTML_OUTPUT_DIR=playwright-report/merged']) {
-                            sh 'npx playwright merge-reports --reporter html --config=playwright.config.ts blob-reports/merged-input'
-                        }
-                    } else {
-                        echo 'No Playwright blob reports were generated; skipping report merge.'
                     }
                 }
             }
@@ -182,31 +166,21 @@ pipeline {
             steps {
                 script {
                     try {
+                        int shardCount = params.SHARD_COUNT.trim().toInteger()
                         junit testResults: 'test-results/**/junit.xml', allowEmptyResults: true
                         archiveArtifacts(
                             artifacts: 'playwright-report/**, test-results/**, allure-results/**, blob-reports/**',
                             allowEmptyArchive: true
                         )
 
-                        sh '''
-                            mkdir -p allure-results
-                            find allure-results -mindepth 2 -type f -exec cp -n {} allure-results/ \\;
-                        '''
-                        def hasAllureResults = sh(
-                            script: "find allure-results -type f -name '*-result.json' -print -quit | grep -q .",
-                            returnStatus: true
-                        ) == 0
-                        if (hasAllureResults) {
-                            allure includeProperties: false, results: [[path: 'allure-results']]
-                        } else {
-                            echo 'No Allure results were generated; skipping Allure publication.'
+                        def allureResults = (1..shardCount).collect { shard ->
+                            [path: "allure-results/shard-${shard}"]
                         }
+                        allure includeProperties: false, results: allureResults
                     } finally {
-                        sh '''
-                            if [ -d allure-results ]; then
-                                find allure-results -mindepth 1 -delete
-                            fi
-                            rm -f .env
+                        bat '''
+                            if exist allure-results rmdir /S /Q allure-results
+                            if exist .env del /F /Q .env
                         '''
                     }
                 }
