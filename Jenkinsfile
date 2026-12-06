@@ -154,9 +154,6 @@ pipeline {
         }
 
         stage('Merge Shard Reports') {
-            when {
-                always()
-            }
             steps {
                 script {
                     def hasBlobReports = sh(
@@ -182,9 +179,6 @@ pipeline {
         }
 
         stage('Post Actions') {
-            when {
-                always()
-            }
             steps {
                 script {
                     try {
@@ -220,9 +214,6 @@ pipeline {
         }
 
         stage('Email Notifications') {
-            when {
-                always()
-            }
             steps {
                 emailext(
                     subject: "${currentBuild.currentResult}: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
