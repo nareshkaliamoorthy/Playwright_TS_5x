@@ -182,13 +182,14 @@ pipeline {
         stage('Email Notifications') {
             steps {
                 emailext(
+                    to:'knareshtr@gmail.com',
                     subject: "${currentBuild.currentResult}: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
                     body: """Build status: ${currentBuild.currentResult}
 Build: ${env.BUILD_URL}
 JUnit report: ${env.BUILD_URL}testReport/
 Allure report: ${env.BUILD_URL}allure/
 Archived reports: ${env.BUILD_URL}artifact/""",
-                    recipientProviders: [developers(), requestor()]
+                   // recipientProviders: [developers(), requestor()]
                 )
             }
         }
