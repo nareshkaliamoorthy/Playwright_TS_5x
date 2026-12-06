@@ -28,6 +28,31 @@ npx playwright test
 npx playwright test --grep="@api-smoke"
 ```
 
+## Jenkins pipeline
+
+The root `Jenkinsfile` runs Playwright tests in configurable parallel shards. Configure a Jenkins Pipeline job to use this repository's `Jenkinsfile` and ensure the agent can run Docker with Linux containers.
+
+Install or configure these Jenkins plugins:
+
+- Pipeline and Docker Pipeline
+- Credentials Binding
+- JUnit
+- Allure Jenkins, with an Allure Commandline tool configured
+- Email Extension
+
+Add a Jenkins **Secret file** credential with the ID `.env file`. The pipeline copies it to `.env` for test configuration and removes it during post actions; do not commit environment secrets to the repository.
+
+Use **Build with Parameters** to select:
+
+- `TEST_SUITE`: `UI` (`@regression`), `API`, `ALL`, or `CUSTOM`
+- `CUSTOM_GREP`: Playwright grep pattern used for `CUSTOM` (defaults to `@regression`)
+- `BROWSER`: `chromium`, `firefox`, or `webkit`
+- `RUN_MODE`: `headless` or `headed` (headed mode runs with Xvfb)
+- `SHARD_COUNT`: positive integer number of parallel shards (defaults to `2`)
+
+The pipeline publishes JUnit and Allure reports, archives the HTML/test results, and emails the build requester and developers when Jenkins has recipient addresses for them.
+Each shard also writes a Playwright blob report; the pipeline merges those blobs into one consolidated HTML report after the shard runs finish.
+
 ## Notes
 - If TypeScript reports `Cannot find name 'process'`, install Node types and/or add a `tsconfig.json` with `types: ["node"]`.
 
