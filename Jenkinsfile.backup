@@ -1,0 +1,197 @@
+pipeline {
+   agent any
+
+    options {
+        skipDefaultCheckout(true)
+        timeout(time: 15, unit: 'MINUTES')
+    }
+
+    environment {
+        CI = 'true'
+    }
+
+    parameters {
+        choice(
+            name: 'TEST_SUITE',
+            choices: ['UI', 'API', 'ALL', 'CUSTOM'],
+            description: 'Select the Playwright test suite'
+        )
+        string(
+            name: 'CUSTOM_GREP',
+            defaultValue: '@regression',
+            description: 'Playwright grep pattern used when TEST_SUITE is CUSTOM'
+        )
+        choice(
+            name: 'BROWSER',
+            choices: ['chromium', 'firefox', 'webkit'],
+            description: 'Browser project to run'
+        )
+        choice(
+            name: 'RUN_MODE',
+            choices: ['headless', 'headed'],
+            description: 'Run browser headless or headed'
+        )
+        string(
+            name: 'SHARD_COUNT',
+            defaultValue: '2',
+            description: 'Number of parallel Playwright shards'
+        )
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                bat 'npm ci'
+            }
+        }
+
+        stage('Install Playwright Browsers') {
+            steps {
+                withEnv(["BROWSER=${params.BROWSER}"]) {
+                    bat 'npx playwright install %BROWSER%'
+                }
+            }
+        }
+
+        stage('Prepare Shard Reports') {
+            steps {
+                bat '''
+                    if exist blob-reports rmdir /S /Q blob-reports
+                    mkdir blob-reports
+                '''
+            }
+        }
+
+        stage('Run Playwright Tests') {
+            steps {
+                script {
+                    def shardCountText = params.SHARD_COUNT?.trim()
+                    if (!(shardCountText ==~ /^[1-9][0-9]*$/)) {
+                        error('SHARD_COUNT must be a positive integer.')
+                    }
+
+                    def grepPattern
+                    switch (params.TEST_SUITE) {
+                        case 'UI':
+                            grepPattern = '@regression'
+                            break
+                        case 'API':
+                            grepPattern = '@api|@smokeapi|@smokeai'
+                            break
+                        case 'ALL':
+                            grepPattern = '.*'
+                            break
+                        case 'CUSTOM':
+                            grepPattern = params.CUSTOM_GREP?.trim()
+                            if (!grepPattern) {
+                                error('CUSTOM_GREP cannot be empty when TEST_SUITE is CUSTOM.')
+                            }
+                            break
+                        default:
+                            error("Unsupported test suite: ${params.TEST_SUITE}")
+                    }
+
+                    int shardCount = shardCountText.toInteger()
+                    def shardStages = [:]
+                    for (int shardIndex = 1; shardIndex <= shardCount; shardIndex++) {
+                        def currentShard = shardIndex
+                        shardStages["Shard ${currentShard} of ${shardCount}"] = {
+                            stage("Shard ${currentShard} of ${shardCount}") {
+                                withEnv([
+                                    "TEST_GREP=${grepPattern}",
+                                    "PLAYWRIGHT_BROWSER=${params.BROWSER}",
+                                    "PLAYWRIGHT_MODE=${params.RUN_MODE}",
+                                    "PLAYWRIGHT_HTML_OUTPUT_DIR=playwright-report/shard-${currentShard}",
+                                    "PLAYWRIGHT_JUNIT_OUTPUT_FILE=test-results/shard-${currentShard}/junit.xml",
+                                    "ALLURE_RESULTS_DIR=allure-results/shard-${currentShard}",
+                                    "PLAYWRIGHT_BLOB_OUTPUT_DIR=blob-reports/shard-${currentShard}",
+                                    "CURRENT_SHARD=${currentShard}",
+                                    "SHARD_COUNT=${shardCount}"
+                                ]) {
+                                    bat '''
+                                        if not exist "test-results\\shard-%CURRENT_SHARD%" mkdir "test-results\\shard-%CURRENT_SHARD%"
+                                        if not exist "allure-results\\shard-%CURRENT_SHARD%" mkdir "allure-results\\shard-%CURRENT_SHARD%"
+                                        if not exist "blob-reports\\shard-%CURRENT_SHARD%" mkdir "blob-reports\\shard-%CURRENT_SHARD%"
+                                        if /I "%PLAYWRIGHT_MODE%"=="headed" (
+                                            npx playwright test --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" --shard="%CURRENT_SHARD%/%SHARD_COUNT%" --output="test-results\\shard-%CURRENT_SHARD%" --headed
+                                        ) else (
+                                            npx playwright test --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" --shard="%CURRENT_SHARD%/%SHARD_COUNT%" --output="test-results\\shard-%CURRENT_SHARD%"
+                                        )
+                                    '''
+                                }
+                            }
+                        }
+                    }
+
+                    catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+                        parallel shardStages
+                    }
+                }
+            }
+        }
+
+        stage('Merge Shard Reports') {
+            steps {
+                script {
+                    int shardCount = params.SHARD_COUNT.trim().toInteger()
+                    withEnv(["SHARD_COUNT=${shardCount}"]) {
+                        bat '''
+                            if not exist "blob-reports\\merged-input" mkdir "blob-reports\\merged-input"
+                            for /L %%S in (1,1,%SHARD_COUNT%) do @if exist "blob-reports\\shard-%%S\\*.zip" copy /Y "blob-reports\\shard-%%S\\*.zip" "blob-reports\\merged-input\\" >nul
+                            if exist "blob-reports\\merged-input\\*.zip" (
+                                npx playwright merge-reports --reporter html --config=playwright.config.ts blob-reports/merged-input
+                            ) else (
+                                echo No Playwright blob reports were generated; skipping report merge.
+                            )
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Post Actions') {
+            steps {
+                script {
+                    try {
+                        int shardCount = params.SHARD_COUNT.trim().toInteger()
+                        junit testResults: 'test-results/**/junit.xml', allowEmptyResults: true
+                        archiveArtifacts(
+                            artifacts: 'playwright-report/**, test-results/**, allure-results/**, blob-reports/**',
+                            allowEmptyArchive: true
+                        )
+
+                        def allureResults = (1..shardCount).collect { shard ->
+                            [path: "allure-results/shard-${shard}"]
+                        }
+                        allure includeProperties: false, results: allureResults
+                    } finally {
+                        bat '''
+                            if exist allure-results rmdir /S /Q allure-results
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Email Notifications') {
+            steps {
+                emailext(
+                    to:'knareshtr@gmail.com',
+                    subject: "${currentBuild.currentResult}: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                    body: """Build status: ${currentBuild.currentResult}
+Build: ${env.BUILD_URL}
+JUnit report: ${env.BUILD_URL}testReport/
+Allure report: ${env.BUILD_URL}allure/
+Archived reports: ${env.BUILD_URL}artifact/""",
+                   // recipientProviders: [developers(), requestor()]
+                )
+            }
+        }
+    }
+}

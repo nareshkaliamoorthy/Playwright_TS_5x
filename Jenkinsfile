@@ -45,16 +45,10 @@ pipeline {
             }
         }
 
-        stage('Install Dependencies') {
+        stage('Build Playwright Docker Image') {
             steps {
-                bat 'npm ci'
-            }
-        }
-
-        stage('Install Playwright Browsers') {
-            steps {
-                withEnv(["BROWSER=${params.BROWSER}"]) {
-                    bat 'npx playwright install %BROWSER%'
+                withEnv(["PLAYWRIGHT_IMAGE=playwright-ts-5x:${env.BUILD_NUMBER}"]) {
+                    bat 'docker build --file dockerfile --tag "%PLAYWRIGHT_IMAGE%" .'
                 }
             }
         }
@@ -62,7 +56,7 @@ pipeline {
         stage('Prepare Shard Reports') {
             steps {
                 bat '''
-                    if exist blob-reports rmdir /S /Q blob-reports
+                    for %%D in (blob-reports playwright-report test-results allure-results) do if exist "%%D" rmdir /S /Q "%%D"
                     mkdir blob-reports
                 '''
             }
@@ -104,6 +98,7 @@ pipeline {
                         shardStages["Shard ${currentShard} of ${shardCount}"] = {
                             stage("Shard ${currentShard} of ${shardCount}") {
                                 withEnv([
+                                    "PLAYWRIGHT_IMAGE=playwright-ts-5x:${env.BUILD_NUMBER}",
                                     "TEST_GREP=${grepPattern}",
                                     "PLAYWRIGHT_BROWSER=${params.BROWSER}",
                                     "PLAYWRIGHT_MODE=${params.RUN_MODE}",
@@ -119,9 +114,9 @@ pipeline {
                                         if not exist "allure-results\\shard-%CURRENT_SHARD%" mkdir "allure-results\\shard-%CURRENT_SHARD%"
                                         if not exist "blob-reports\\shard-%CURRENT_SHARD%" mkdir "blob-reports\\shard-%CURRENT_SHARD%"
                                         if /I "%PLAYWRIGHT_MODE%"=="headed" (
-                                            npx playwright test --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" --shard="%CURRENT_SHARD%/%SHARD_COUNT%" --output="test-results\\shard-%CURRENT_SHARD%" --headed
+                                            docker run --rm --mount "type=bind,source=%WORKSPACE%,target=/app" --workdir /app -e CI=true -e TEST_GREP="%TEST_GREP%" -e PLAYWRIGHT_BROWSER="%PLAYWRIGHT_BROWSER%" -e PLAYWRIGHT_MODE="%PLAYWRIGHT_MODE%" -e PLAYWRIGHT_HTML_OUTPUT_DIR="playwright-report/shard-%CURRENT_SHARD%" -e PLAYWRIGHT_JUNIT_OUTPUT_FILE="test-results/shard-%CURRENT_SHARD%/junit.xml" -e ALLURE_RESULTS_DIR="allure-results/shard-%CURRENT_SHARD%" -e PLAYWRIGHT_BLOB_OUTPUT_DIR="blob-reports/shard-%CURRENT_SHARD%" "%PLAYWRIGHT_IMAGE%" xvfb-run -a npx playwright test --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" --shard="%CURRENT_SHARD%/%SHARD_COUNT%" --output="test-results/shard-%CURRENT_SHARD%" --headed
                                         ) else (
-                                            npx playwright test --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" --shard="%CURRENT_SHARD%/%SHARD_COUNT%" --output="test-results\\shard-%CURRENT_SHARD%"
+                                            docker run --rm --mount "type=bind,source=%WORKSPACE%,target=/app" --workdir /app -e CI=true -e TEST_GREP="%TEST_GREP%" -e PLAYWRIGHT_BROWSER="%PLAYWRIGHT_BROWSER%" -e PLAYWRIGHT_MODE="%PLAYWRIGHT_MODE%" -e PLAYWRIGHT_HTML_OUTPUT_DIR="playwright-report/shard-%CURRENT_SHARD%" -e PLAYWRIGHT_JUNIT_OUTPUT_FILE="test-results/shard-%CURRENT_SHARD%/junit.xml" -e ALLURE_RESULTS_DIR="allure-results/shard-%CURRENT_SHARD%" -e PLAYWRIGHT_BLOB_OUTPUT_DIR="blob-reports/shard-%CURRENT_SHARD%" "%PLAYWRIGHT_IMAGE%" npx playwright test --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" --shard="%CURRENT_SHARD%/%SHARD_COUNT%" --output="test-results/shard-%CURRENT_SHARD%"
                                         )
                                     '''
                                 }
@@ -140,12 +135,15 @@ pipeline {
             steps {
                 script {
                     int shardCount = params.SHARD_COUNT.trim().toInteger()
-                    withEnv(["SHARD_COUNT=${shardCount}"]) {
+                    withEnv([
+                        "SHARD_COUNT=${shardCount}",
+                        "PLAYWRIGHT_IMAGE=playwright-ts-5x:${env.BUILD_NUMBER}"
+                    ]) {
                         bat '''
                             if not exist "blob-reports\\merged-input" mkdir "blob-reports\\merged-input"
-                            for /L %%S in (1,1,%SHARD_COUNT%) do @if exist "blob-reports\\shard-%%S\\*.zip" copy /Y "blob-reports\\shard-%%S\\*.zip" "blob-reports\\merged-input\\" >nul
+                            for /L %%S in (1,1,%SHARD_COUNT%) do @for %%F in ("blob-reports\\shard-%%S\\*.zip") do @if exist "%%~fF" copy /Y "%%~fF" "blob-reports\\merged-input\\" >nul
                             if exist "blob-reports\\merged-input\\*.zip" (
-                                npx playwright merge-reports --reporter html --config=playwright.config.ts blob-reports/merged-input
+                                docker run --rm --mount "type=bind,source=%WORKSPACE%,target=/app" --workdir /app -e PLAYWRIGHT_HTML_OUTPUT_DIR=playwright-report/merged "%PLAYWRIGHT_IMAGE%" npx playwright merge-reports --reporter html --config=playwright.config.ts blob-reports/merged-input
                             ) else (
                                 echo No Playwright blob reports were generated; skipping report merge.
                             )

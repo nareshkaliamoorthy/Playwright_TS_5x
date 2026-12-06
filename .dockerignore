@@ -1,0 +1,10 @@
+node_modules
+.git
+.github
+playwright-report
+test-results
+allure-results
+blob-reports
+.env
+.env.*
+Jenkinsfile.backup
