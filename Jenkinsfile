@@ -166,7 +166,8 @@ pipeline {
                             )
                             docker start -a "!MERGE_CONTAINER!"
                             set "MERGE_EXIT=!ERRORLEVEL!"
-                            docker cp "!MERGE_CONTAINER!:/tmp/pw-output/playwright-report/merged" "%WORKSPACE%\\playwright-report\\"
+                            if not exist "%WORKSPACE%\\playwright-report" mkdir "%WORKSPACE%\\playwright-report"
+                            docker cp "!MERGE_CONTAINER!:/tmp/pw-output/playwright-report/merged/." "%WORKSPACE%\\playwright-report"
                             set "COPY_EXIT=!ERRORLEVEL!"
                             docker rm "!MERGE_CONTAINER!" >nul
                             if not "!COPY_EXIT!"=="0" exit /b !COPY_EXIT!
