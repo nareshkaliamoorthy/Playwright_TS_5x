@@ -53,14 +53,8 @@ pipeline {
 
         stage('Install Playwright Browsers') {
             steps {
-                withCredentials([file(credentialsId: '.env file', variable: 'PLAYWRIGHT_ENV_FILE')]) {
-                    withEnv(["BROWSER=${params.BROWSER}"]) {
-                        bat '''
-                            copy /Y "%PLAYWRIGHT_ENV_FILE%" .env
-                            if errorlevel 1 exit /b %errorlevel%
-                            npx playwright install %BROWSER%
-                        '''
-                    }
+                withEnv(["BROWSER=${params.BROWSER}"]) {
+                    bat 'npx playwright install %BROWSER%'
                 }
             }
         }
@@ -179,7 +173,6 @@ pipeline {
                     } finally {
                         bat '''
                             if exist allure-results rmdir /S /Q allure-results
-                            if exist .env del /F /Q .env
                         '''
                     }
                 }

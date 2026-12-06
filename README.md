@@ -35,12 +35,11 @@ The root `Jenkinsfile` runs Playwright tests in configurable parallel shards on 
 Install or configure these Jenkins plugins:
 
 - Pipeline
-- Credentials Binding
 - JUnit
 - Allure Jenkins, with an Allure Commandline tool configured
 - Email Extension
 
-Add a Jenkins **Secret file** credential with the ID `.env file`. The pipeline copies it to `.env` for test configuration and removes it during post actions; do not commit environment secrets to the repository.
+The pipeline does not require a `.env` file or Jenkins file credential. It gets its runtime settings from the build parameters and passes them to Playwright: suite and grep pattern, browser, run mode, and shard count. If tests later need secrets, add them as Jenkins credentials and bind only those specific values in the test stage; do not commit secrets to the repository.
 
 Use **Build with Parameters** to select:
 
