@@ -30,7 +30,7 @@ npx playwright test --grep="@api-smoke"
 
 ## Jenkins pipeline
 
-The root `Jenkinsfile` builds the repository's `dockerfile` and runs Playwright tests in configurable parallel shards inside Linux containers. Configure a Pipeline job to use this repository's `Jenkinsfile`; the Jenkins agent needs Docker CLI access to a running Docker Desktop/Linux-container daemon, plus Windows `bat` support. Node.js/npm are installed in the image during `docker build`.
+The root `Jenkinsfile` builds the repository's `dockerfile` and runs Playwright tests in configurable parallel shards inside Linux containers. Configure a Pipeline job to use this repository's `Jenkinsfile`; the Jenkins agent needs Docker CLI access to a running Docker Desktop/Linux-container daemon, plus Windows `bat` support. Node.js/npm are installed in the image during `docker build`. Tests and report merging write into `/tmp` inside their containers; Jenkins copies the completed reports into the workspace after each container exits, avoiding write/delete permission issues on Windows bind mounts.
 
 Install or configure these Jenkins plugins:
 

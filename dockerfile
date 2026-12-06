@@ -8,6 +8,8 @@ COPY package*.json ./
 # Install dependencies
 RUN npm ci
 
+RUN mkdir -p /tmp/pw-output/junit-results /tmp/pw-output/blob-reports/merged-input /tmp/pw-output/playwright-report
+
 # Copy framework source
 COPY . .
 
