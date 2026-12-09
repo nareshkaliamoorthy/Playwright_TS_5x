@@ -64,20 +64,20 @@ pipeline {
                                     bat '''
                                         @echo on
                                         setlocal EnableDelayedExpansion
-                                        if exist blob-reports\shard-%SHARD_INDEX% rmdir /S /Q blob-reports\shard-%SHARD_INDEX%
-                                        if exist playwright-report\shard-%SHARD_INDEX% rmdir /S /Q playwright-report\shard-%SHARD_INDEX%
-                                        if exist test-results\shard-%SHARD_INDEX% rmdir /S /Q test-results\shard-%SHARD_INDEX%
-                                        if exist junit-results\shard-%SHARD_INDEX%.xml del /Q junit-results\shard-%SHARD_INDEX%.xml
-                                        if exist allure-results\shard-%SHARD_INDEX% rmdir /S /Q allure-results\shard-%SHARD_INDEX%
+                                        if exist blob-reports/shard-%SHARD_INDEX% rmdir /S /Q blob-reports/shard-%SHARD_INDEX%
+                                        if exist playwright-report/shard-%SHARD_INDEX% rmdir /S /Q playwright-report/shard-%SHARD_INDEX%
+                                        if exist test-results/shard-%SHARD_INDEX% rmdir /S /Q test-results/shard-%SHARD_INDEX%
+                                        if exist junit-results/shard-%SHARD_INDEX%.xml del /Q junit-results/shard-%SHARD_INDEX%.xml
+                                        if exist allure-results/shard-%SHARD_INDEX% rmdir /S /Q allure-results/shard-%SHARD_INDEX%
                                         if not exist blob-reports mkdir blob-reports
                                         if not exist playwright-report mkdir playwright-report
                                         if not exist test-results mkdir test-results
                                         if not exist junit-results mkdir junit-results
                                         if not exist allure-results mkdir allure-results
-                                        mkdir blob-reports\shard-%SHARD_INDEX%
-                                        mkdir playwright-report\shard-%SHARD_INDEX%
-                                        mkdir test-results\shard-%SHARD_INDEX%
-                                        mkdir allure-results\shard-%SHARD_INDEX%
+                                        mkdir blob-reports/shard-%SHARD_INDEX%
+                                        mkdir playwright-report/shard-%SHARD_INDEX%
+                                        mkdir test-results/shard-%SHARD_INDEX%
+                                        mkdir allure-results/shard-%SHARD_INDEX%
 
                                         docker build --file dockerfile --tag "%PLAYWRIGHT_IMAGE%" .
                                         if errorlevel 1 exit /b 1
