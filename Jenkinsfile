@@ -150,15 +150,15 @@ pipeline {
 
                     bat 'npm ci'
                     bat '''
-                        if not exist blob-reports\merged-input mkdir blob-reports\merged-input
-                        for /D %%D in (blob-reports\shard-*) do (
-                            if exist "%%D\*.zip" copy /Y "%%D\*.zip" blob-reports\merged-input\
+                        if not exist blob-reports/merged-input mkdir blob-reports/merged-input
+                        for /D %%D in (blob-reports/shard-*) do (
+                            if exist "%%D\*.zip" copy /Y "%%D\*.zip" blob-reports/merged-input\
                         )
                     '''
 
                     withEnv(["PLAYWRIGHT_HTML_OUTPUT_DIR=${env.WORKSPACE}\\playwright-report\\merged"]) {
                         bat '''
-                            if exist blob-reports\merged-input\*.zip (
+                            if exist blob-reports/merged-input\*.zip (
                                 npx playwright merge-reports --reporter html --config=playwright.config.ts blob-reports/merged-input
                             ) else (
                                 echo No Playwright blob reports found; skipping HTML report merge.
