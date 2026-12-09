@@ -3,7 +3,7 @@ pipeline {
 
     options {
         skipDefaultCheckout(true)
-        timeout(time: 60, unit: 'MINUTES')
+        timeout(time: 120, unit: 'MINUTES')
         timestamps()
     }
 
@@ -20,210 +20,160 @@ pipeline {
                description: 'Browser project to run')
         choice(name: 'RUN_MODE', choices: ['headless', 'headed'],
                description: 'Run browser headless or headed')
+        string(name: 'SHARD_COUNT', defaultValue: '2',
+               description: 'Number of parallel Playwright shards. Must be a positive integer.')
     }
 
     stages {
-        stage('Run Playwright Tests on Two Agents') {
-            parallel {
-                stage('Shard 1 of 2 - Agent 1') {
-                    agent { label 'playwright-agent-1' }
-                    steps {
-                        deleteDir()
-                        checkout scm
-                        script {
-                            def grepPattern = getGrepPattern(params.TEST_SUITE, params.CUSTOM_GREP)
-                            withEnv([
-                                "TEST_GREP=${grepPattern}",
-                                "PLAYWRIGHT_BROWSER=${params.BROWSER}",
-                                "PLAYWRIGHT_MODE=${params.RUN_MODE}",
-                                "PLAYWRIGHT_IMAGE=playwright-ts-5x:${env.BUILD_NUMBER}-shard2-shard1",
-                                "CONTAINER_NAME=pw-${env.BUILD_NUMBER}-shard-1"
-                            ]) {
-                                bat '''
-                                    setlocal EnableDelayedExpansion
-                                    if exist blob-reports\\shard-1 rmdir /S /Q blob-reports\\shard-1
-                                    if exist playwright-report\\shard-1 rmdir /S /Q playwright-report\\shard-1
-                                    if exist test-results\\shard-1 rmdir /S /Q test-results\\shard-1
-                                    if exist junit-results\\shard-1.xml del /Q junit-results\\shard-1.xml
-                                    if exist allure-results\\shard-1 rmdir /S /Q allure-results\\shard-1
-                                    mkdir blob-reports\\shard-1
-                                    mkdir playwright-report\\shard-1
-                                    mkdir test-results\\shard-1
-                                    mkdir junit-results
-                                    mkdir allure-results\\shard-1
+        stage('Run Playwright Shards in Parallel') {
+            steps {
+                script {
+                    int shardCount
+                    try {
+                        shardCount = params.SHARD_COUNT.trim().toInteger()
+                    } catch (Exception ignored) {
+                        error("SHARD_COUNT must be a positive integer. Received: '${params.SHARD_COUNT}'")
+                    }
+                    if (shardCount < 1) {
+                        error("SHARD_COUNT must be at least 1. Received: ${shardCount}")
+                    }
 
-                                    docker build --file dockerfile --tag "%PLAYWRIGHT_IMAGE%" .
-                                    if errorlevel 1 exit /b 1
-                                    docker rm -f "%CONTAINER_NAME%" >nul 2>nul
+                    def grepPattern = getGrepPattern(params.TEST_SUITE, params.CUSTOM_GREP)
+                    def shardBranches = [:]
 
-                                    if /I "%PLAYWRIGHT_MODE%"=="headed" (
-                                        docker create --name "%CONTAINER_NAME%" ^
-                                          -e CI=true -e TEST_GREP="%TEST_GREP%" ^
-                                          -e PLAYWRIGHT_BROWSER="%PLAYWRIGHT_BROWSER%" ^
-                                          -e PLAYWRIGHT_MODE="%PLAYWRIGHT_MODE%" ^
-                                          -e PLAYWRIGHT_HTML_OUTPUT_DIR=/tmp/pw-output/playwright-report/shard-1 ^
-                                          -e PLAYWRIGHT_JUNIT_OUTPUT_FILE=/tmp/pw-output/junit-results/shard-1.xml ^
-                                          -e ALLURE_RESULTS_DIR=/tmp/pw-output/allure-results/shard-1 ^
-                                          -e PLAYWRIGHT_BLOB_OUTPUT_DIR=/tmp/pw-output/blob-reports/shard-1 ^
-                                          "%PLAYWRIGHT_IMAGE%" xvfb-run -a npx playwright test ^
-                                          --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" ^
-                                          --shard=1/2 --output=/tmp/pw-output/test-results/shard-1 --headed
-                                    ) else (
-                                        docker create --name "%CONTAINER_NAME%" ^
-                                          -e CI=true -e TEST_GREP="%TEST_GREP%" ^
-                                          -e PLAYWRIGHT_BROWSER="%PLAYWRIGHT_BROWSER%" ^
-                                          -e PLAYWRIGHT_MODE="%PLAYWRIGHT_MODE%" ^
-                                          -e PLAYWRIGHT_HTML_OUTPUT_DIR=/tmp/pw-output/playwright-report/shard-1 ^
-                                          -e PLAYWRIGHT_JUNIT_OUTPUT_FILE=/tmp/pw-output/junit-results/shard-1.xml ^
-                                          -e ALLURE_RESULTS_DIR=/tmp/pw-output/allure-results/shard-1 ^
-                                          -e PLAYWRIGHT_BLOB_OUTPUT_DIR=/tmp/pw-output/blob-reports/shard-1 ^
-                                          "%PLAYWRIGHT_IMAGE%" npx playwright test ^
-                                          --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" ^
-                                          --shard=1/2 --output=/tmp/pw-output/test-results/shard-1
-                                    )
-                                    if errorlevel 1 exit /b 1
+                    for (int i = 1; i <= shardCount; i++) {
+                        final int shardIndex = i
+                        final int totalShards = shardCount
+                        final String shardGrep = grepPattern
 
-                                    docker start -a "%CONTAINER_NAME%"
-                                    set "TEST_EXIT=!ERRORLEVEL!"
-                                    docker cp "%CONTAINER_NAME%:/tmp/pw-output/." "%WORKSPACE%"
-                                    set "COPY_EXIT=!ERRORLEVEL!"
-                                    docker rm "%CONTAINER_NAME%" >nul
-                                    if not "!COPY_EXIT!"=="0" exit /b !COPY_EXIT!
-                                    exit /b !TEST_EXIT!
-                                '''
+                        shardBranches["Shard ${shardIndex} of ${totalShards}"] = {
+                            node('playwright-agent') {
+                                deleteDir()
+                                checkout scm
+
+                                try {
+                                    withEnv([
+                                    "SHARD_INDEX=${shardIndex}",
+                                    "SHARD_COUNT=${totalShards}",
+                                    "TEST_GREP=${shardGrep}",
+                                    "PLAYWRIGHT_BROWSER=${params.BROWSER}",
+                                    "PLAYWRIGHT_MODE=${params.RUN_MODE}",
+                                    "PLAYWRIGHT_IMAGE=playwright-ts-5x:${env.BUILD_NUMBER}-shard-${shardIndex}",
+                                    "CONTAINER_NAME=pw-${env.BUILD_NUMBER}-shard-${shardIndex}"
+                                ]) {
+                                    bat '''
+                                        @echo on
+                                        setlocal EnableDelayedExpansion
+                                        if exist blob-reports\shard-%SHARD_INDEX% rmdir /S /Q blob-reports\shard-%SHARD_INDEX%
+                                        if exist playwright-report\shard-%SHARD_INDEX% rmdir /S /Q playwright-report\shard-%SHARD_INDEX%
+                                        if exist test-results\shard-%SHARD_INDEX% rmdir /S /Q test-results\shard-%SHARD_INDEX%
+                                        if exist junit-results\shard-%SHARD_INDEX%.xml del /Q junit-results\shard-%SHARD_INDEX%.xml
+                                        if exist allure-results\shard-%SHARD_INDEX% rmdir /S /Q allure-results\shard-%SHARD_INDEX%
+                                        if not exist blob-reports mkdir blob-reports
+                                        if not exist playwright-report mkdir playwright-report
+                                        if not exist test-results mkdir test-results
+                                        if not exist junit-results mkdir junit-results
+                                        if not exist allure-results mkdir allure-results
+                                        mkdir blob-reports\shard-%SHARD_INDEX%
+                                        mkdir playwright-report\shard-%SHARD_INDEX%
+                                        mkdir test-results\shard-%SHARD_INDEX%
+                                        mkdir allure-results\shard-%SHARD_INDEX%
+
+                                        docker build --file dockerfile --tag "%PLAYWRIGHT_IMAGE%" .
+                                        if errorlevel 1 exit /b 1
+                                        docker rm -f "%CONTAINER_NAME%" >nul 2>nul
+
+                                        if /I "%PLAYWRIGHT_MODE%"=="headed" (
+                                            docker create --name "%CONTAINER_NAME%" ^
+                                              -e CI=true -e TEST_GREP="%TEST_GREP%" ^
+                                              -e PLAYWRIGHT_BROWSER="%PLAYWRIGHT_BROWSER%" ^
+                                              -e PLAYWRIGHT_MODE="%PLAYWRIGHT_MODE%" ^
+                                              -e PLAYWRIGHT_HTML_OUTPUT_DIR=/tmp/pw-output/playwright-report/shard-%SHARD_INDEX% ^
+                                              -e PLAYWRIGHT_JUNIT_OUTPUT_FILE=/tmp/pw-output/junit-results/shard-%SHARD_INDEX%.xml ^
+                                              -e ALLURE_RESULTS_DIR=/tmp/pw-output/allure-results/shard-%SHARD_INDEX% ^
+                                              -e PLAYWRIGHT_BLOB_OUTPUT_DIR=/tmp/pw-output/blob-reports/shard-%SHARD_INDEX% ^
+                                              "%PLAYWRIGHT_IMAGE%" xvfb-run -a npx playwright test ^
+                                              --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" ^
+                                              --shard=%SHARD_INDEX%/%SHARD_COUNT% --output=/tmp/pw-output/test-results/shard-%SHARD_INDEX% --headed
+                                        ) else (
+                                            docker create --name "%CONTAINER_NAME%" ^
+                                              -e CI=true -e TEST_GREP="%TEST_GREP%" ^
+                                              -e PLAYWRIGHT_BROWSER="%PLAYWRIGHT_BROWSER%" ^
+                                              -e PLAYWRIGHT_MODE="%PLAYWRIGHT_MODE%" ^
+                                              -e PLAYWRIGHT_HTML_OUTPUT_DIR=/tmp/pw-output/playwright-report/shard-%SHARD_INDEX% ^
+                                              -e PLAYWRIGHT_JUNIT_OUTPUT_FILE=/tmp/pw-output/junit-results/shard-%SHARD_INDEX%.xml ^
+                                              -e ALLURE_RESULTS_DIR=/tmp/pw-output/allure-results/shard-%SHARD_INDEX% ^
+                                              -e PLAYWRIGHT_BLOB_OUTPUT_DIR=/tmp/pw-output/blob-reports/shard-%SHARD_INDEX% ^
+                                              "%PLAYWRIGHT_IMAGE%" npx playwright test ^
+                                              --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" ^
+                                              --shard=%SHARD_INDEX%/%SHARD_COUNT% --output=/tmp/pw-output/test-results/shard-%SHARD_INDEX%
+                                        )
+                                        if errorlevel 1 exit /b 1
+
+                                        docker start -a "%CONTAINER_NAME%"
+                                        set "TEST_EXIT=!ERRORLEVEL!"
+                                        docker cp "%CONTAINER_NAME%:/tmp/pw-output/." "%WORKSPACE%"
+                                        set "COPY_EXIT=!ERRORLEVEL!"
+                                        docker rm "%CONTAINER_NAME%" >nul
+                                        if not "!COPY_EXIT!"=="0" exit /b !COPY_EXIT!
+                                        exit /b !TEST_EXIT!
+                                    '''
+                                    }
+                                } finally {
+                                    // Preserve partial reports even when Playwright exits with failures.
+                                    stash name: "shard-${shardIndex}-results",
+                                          includes: 'blob-reports/**,playwright-report/**,test-results/**,junit-results/**,allure-results/**',
+                                          allowEmpty: true
+                                }
                             }
                         }
                     }
-                    post {
-                        always {
-                            stash name: 'shard-1-results',
-                                  includes: 'blob-reports/**,playwright-report/**,test-results/**,junit-results/**,allure-results/**',
-                                  allowEmpty: true
-                        }
-                    }
-                }
 
-                stage('Shard 2 of 2 - Agent 2') {
-                    agent { label 'playwright-agent-2' }
-                    steps {
-                        deleteDir()
-                        checkout scm
-                        script {
-                            def grepPattern = getGrepPattern(params.TEST_SUITE, params.CUSTOM_GREP)
-                            withEnv([
-                                "TEST_GREP=${grepPattern}",
-                                "PLAYWRIGHT_BROWSER=${params.BROWSER}",
-                                "PLAYWRIGHT_MODE=${params.RUN_MODE}",
-                                "PLAYWRIGHT_IMAGE=playwright-ts-5x:${env.BUILD_NUMBER}",
-                                "CONTAINER_NAME=pw-${env.BUILD_NUMBER}-shard-2"
-                            ]) {
-                                bat '''
-                                    setlocal EnableDelayedExpansion
-                                    if exist blob-reports\\shard-2 rmdir /S /Q blob-reports\\shard-2
-                                    if exist playwright-report\\shard-2 rmdir /S /Q playwright-report\\shard-2
-                                    if exist test-results\\shard-2 rmdir /S /Q test-results\\shard-2
-                                    if exist junit-results\\shard-2.xml del /Q junit-results\\shard-2.xml
-                                    if exist allure-results\\shard-2 rmdir /S /Q allure-results\\shard-2
-                                    mkdir blob-reports\\shard-2
-                                    mkdir playwright-report\\shard-2
-                                    mkdir test-results\\shard-2
-                                    mkdir junit-results
-                                    mkdir allure-results\\shard-2
-
-                                    docker build --file dockerfile --tag "%PLAYWRIGHT_IMAGE%" .
-                                    if errorlevel 1 exit /b 1
-                                    docker rm -f "%CONTAINER_NAME%" >nul 2>nul
-
-                                    if /I "%PLAYWRIGHT_MODE%"=="headed" (
-                                        docker create --name "%CONTAINER_NAME%" ^
-                                          -e CI=true -e TEST_GREP="%TEST_GREP%" ^
-                                          -e PLAYWRIGHT_BROWSER="%PLAYWRIGHT_BROWSER%" ^
-                                          -e PLAYWRIGHT_MODE="%PLAYWRIGHT_MODE%" ^
-                                          -e PLAYWRIGHT_HTML_OUTPUT_DIR=/tmp/pw-output/playwright-report/shard-2 ^
-                                          -e PLAYWRIGHT_JUNIT_OUTPUT_FILE=/tmp/pw-output/junit-results/shard-2.xml ^
-                                          -e ALLURE_RESULTS_DIR=/tmp/pw-output/allure-results/shard-2 ^
-                                          -e PLAYWRIGHT_BLOB_OUTPUT_DIR=/tmp/pw-output/blob-reports/shard-2 ^
-                                          "%PLAYWRIGHT_IMAGE%" xvfb-run -a npx playwright test ^
-                                          --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" ^
-                                          --shard=2/2 --output=/tmp/pw-output/test-results/shard-2 --headed
-                                    ) else (
-                                        docker create --name "%CONTAINER_NAME%" ^
-                                          -e CI=true -e TEST_GREP="%TEST_GREP%" ^
-                                          -e PLAYWRIGHT_BROWSER="%PLAYWRIGHT_BROWSER%" ^
-                                          -e PLAYWRIGHT_MODE="%PLAYWRIGHT_MODE%" ^
-                                          -e PLAYWRIGHT_HTML_OUTPUT_DIR=/tmp/pw-output/playwright-report/shard-2 ^
-                                          -e PLAYWRIGHT_JUNIT_OUTPUT_FILE=/tmp/pw-output/junit-results/shard-2.xml ^
-                                          -e ALLURE_RESULTS_DIR=/tmp/pw-output/allure-results/shard-2 ^
-                                          -e PLAYWRIGHT_BLOB_OUTPUT_DIR=/tmp/pw-output/blob-reports/shard-2 ^
-                                          "%PLAYWRIGHT_IMAGE%" npx playwright test ^
-                                          --grep "%TEST_GREP%" --project="%PLAYWRIGHT_BROWSER%" ^
-                                          --shard=2/2 --output=/tmp/pw-output/test-results/shard-2
-                                    )
-                                    if errorlevel 1 exit /b 1
-
-                                    docker start -a "%CONTAINER_NAME%"
-                                    set "TEST_EXIT=!ERRORLEVEL!"
-                                    docker cp "%CONTAINER_NAME%:/tmp/pw-output/." "%WORKSPACE%"
-                                    set "COPY_EXIT=!ERRORLEVEL!"
-                                    docker rm "%CONTAINER_NAME%" >nul
-                                    if not "!COPY_EXIT!"=="0" exit /b !COPY_EXIT!
-                                    exit /b !TEST_EXIT!
-                                '''
-                            }
-                        }
-                    }
-                    post {
-                        always {
-                            stash name: 'shard-2-results',
-                                  includes: 'blob-reports/**,playwright-report/**,test-results/**,junit-results/**,allure-results/**',
-                                  allowEmpty: true
-                        }
-                    }
+                    // Each branch requests the shared agent label. Configure one executor per agent
+                    // so Jenkins schedules at most one shard at a time on each agent.
+                    parallel shardBranches, failFast: false
                 }
             }
         }
 
         stage('Merge and Publish Reports') {
-            agent { label 'playwright-agent-1' }
+            agent { label 'playwright-agent' }
             steps {
-                deleteDir()
-                checkout scm
-                unstash 'shard-1-results'
-                unstash 'shard-2-results'
+                script {
+                    int shardCount = params.SHARD_COUNT.trim().toInteger()
+                    deleteDir()
+                    checkout scm
 
-                bat 'npm ci'
+                    for (int i = 1; i <= shardCount; i++) {
+                        unstash "shard-${i}-results"
+                    }
 
-                bat '''
-                    if not exist blob-reports\\merged-input mkdir blob-reports\\merged-input
-                    for %%S in (1 2) do (
-                        if exist blob-reports\\shard-%%S\\*.zip (
-                            copy /Y blob-reports\\shard-%%S\\*.zip blob-reports\\merged-input\\
-                        )
-                    )
-                '''
-
-                withEnv(["PLAYWRIGHT_HTML_OUTPUT_DIR=${env.WORKSPACE}\\playwright-report\\merged"]) {
+                    bat 'npm ci'
                     bat '''
-                        if exist blob-reports\\merged-input\\*.zip (
-                            npx playwright merge-reports --reporter html --config=playwright.config.ts blob-reports/merged-input
-                        ) else (
-                            echo No Playwright blob reports found; skipping HTML report merge.
+                        if not exist blob-reports\merged-input mkdir blob-reports\merged-input
+                        for /D %%D in (blob-reports\shard-*) do (
+                            if exist "%%D\*.zip" copy /Y "%%D\*.zip" blob-reports\merged-input\
                         )
                     '''
-                }
 
-                junit testResults: 'junit-results/**/*.xml', allowEmptyResults: true
-                archiveArtifacts(
-                    artifacts: 'playwright-report/**,test-results/**,junit-results/**,allure-results/**,blob-reports/**',
-                    allowEmptyArchive: true
-                )
-                allure(
-                    includeProperties: false,
-                    results: [
-                        [path: 'allure-results/shard-1'],
-                        [path: 'allure-results/shard-2']
-                    ]
-                )
+                    withEnv(["PLAYWRIGHT_HTML_OUTPUT_DIR=${env.WORKSPACE}\\playwright-report\\merged"]) {
+                        bat '''
+                            if exist blob-reports\merged-input\*.zip (
+                                npx playwright merge-reports --reporter html --config=playwright.config.ts blob-reports/merged-input
+                            ) else (
+                                echo No Playwright blob reports found; skipping HTML report merge.
+                            )
+                        '''
+                    }
+
+                    def allurePaths = (1..shardCount).collect { i -> [path: "allure-results/shard-${i}"] }
+                    junit testResults: 'junit-results/**/*.xml', allowEmptyResults: true
+                    archiveArtifacts(
+                        artifacts: 'playwright-report/**,test-results/**,junit-results/**,allure-results/**,blob-reports/**',
+                        allowEmptyArchive: true
+                    )
+                    allure(includeProperties: false, results: allurePaths)
+                }
             }
         }
     }
